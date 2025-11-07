@@ -1,19 +1,19 @@
-﻿using static System.Console;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 
-public class MinDKA
+public class MinDKAExact
 {
     private List<string> V; // Алфавит
     private List<string> Q; // Множество состояний
-    private string s;       // Начальное состояние
+    private string s; // Начальное состояние
     private List<string> F; // Заключительные состояния
     private List<string>[,] D; // Матрица переходов
     private Dictionary<string, string> stateToClass; // Состояние -> класс эквивалентности
     private Dictionary<string, Dictionary<string, string>> transitions; // Новые переходы
     private List<string> minimizedStates; // Состояния минимального автомата
 
-    public MinDKA(List<string> V, List<string> Q, string s, List<string> F, List<string>[,] D)
+    public MinDKAExact(List<string> V, List<string> Q, string s, List<string> F, List<string>[,] D)
     {
         this.V = V;
         this.Q = Q;
@@ -21,65 +21,79 @@ public class MinDKA
         this.F = F;
         this.D = D;
 
+        WriteLine("=== МИНИМИЗАЦИЯ ДКА ПО МЕТОДИЧКЕ ===");
         WriteLine("Исходный автомат:");
         PrintOriginalAutomaton();
 
         // Выполнение минимизации при создании объекта
-        Minimize();
+        MinimizeExact();
 
         WriteLine("\nМинимальный автомат:");
         PrintMinimizedAutomaton();
     }
 
-    private void PrintOriginalAutomaton()
+    private void MinimizeExact()
     {
-        WriteLine($"Состояния: {{{string.Join(", ", Q)}}}");
-        WriteLine($"Начальное состояние: {s}");
-        WriteLine($"Заключительные состояния: {{{string.Join(", ", F)}}}");
-        WriteLine("Переходы:");
-        foreach (var state in Q)
+        WriteLine("\n--- Шаг 0: Добавление виртуальной вершины ---");
+
+        // Сохраняем оригинальные состояния
+        var originalQ = new List<string>(Q);
+        var originalF = new List<string>(F);
+        var originalS = s;
+
+        // Добавляем виртуальное состояние "0"
+        Q.Insert(0, "0");
+
+        // Создаем расширенную матрицу переходов
+        int newSize = Q.Count;
+        var newD = new List<string>[newSize, V.Count];
+
+        // Копируем старые переходы (сдвигаем индексы на 1)
+        for (int i = 0; i < originalQ.Count; i++)
         {
-            foreach (var symbol in V)
+            for (int j = 0; j < V.Count; j++)
             {
-                string nextState = GetTransition(state, symbol);
-                if (nextState != null)
+                newD[i + 1, j] = D[i, j];
+            }
+        }
+
+        // Добавляем переходы для виртуального состояния "0"
+        for (int j = 0; j < V.Count; j++)
+        {
+            newD[0, j] = new List<string> { "0" }; // Из "0" всегда в "0"
+
+            // Для всех остальных состояний: если перехода не было, добавляем в "0"
+            for (int i = 1; i < newSize; i++)
+            {
+                if (newD[i, j] == null || newD[i, j].Count == 0)
                 {
-                    WriteLine($"  δ({state}, {symbol}) = {nextState}");
+                    newD[i, j] = new List<string> { "0" };
                 }
             }
         }
-    }
 
-    private void PrintMinimizedAutomaton()
-    {
-        var finalStates = minimizedStates.Where(state =>
-            F.Any(f => stateToClass[f] == state)).ToList();
+        D = newD;
 
-        WriteLine($"Состояния: {{{string.Join(", ", minimizedStates)}}}");
-        WriteLine($"Начальное состояние: {stateToClass[s]}");
-        WriteLine($"Заключительные состояния: {{{string.Join(", ", finalStates)}}}");
-        WriteLine("Переходы:");
-        foreach (var state in minimizedStates)
-        {
-            foreach (var symbol in V)
-            {
-                if (transitions.ContainsKey(state) && transitions[state].ContainsKey(symbol))
-                {
-                    string nextState = transitions[state][symbol];
-                    WriteLine($"  δ({state}, {symbol}) = {nextState}");
-                }
-            }
-        }
-    }
+        WriteLine("Добавлено виртуальное состояние: 0");
+        WriteLine("Все неопределенные переходы направлены в состояние 0");
 
-    private void Minimize()
-    {
-        // Находим достижимые состояния
+        // Восстанавливаем стартовое состояние
+        s = originalS;
+
+        WriteLine($"Новые состояния: {{{string.Join(", ", Q)}}}");
+
+        // Шаг 1: Построение δ⁻¹ (обратных переходов)
+        WriteLine("\n--- Шаг 1: Построение обратных переходов δ⁻¹ ---");
+        var deltaInverse = BuildDeltaInverse();
+        PrintDeltaInverse(deltaInverse);
+
+        // Шаг 2: Поиск достижимых состояний
+        WriteLine("\n--- Шаг 2: Поиск достижимых состояний ---");
         var reachable = FindReachableStates();
-        WriteLine($"\nДостижимые состояния: {{{string.Join(", ", reachable)}}}");
+        WriteLine($"Достижимые состояния: {{{string.Join(", ", reachable)}}}");
 
         // Если только одно состояние, минимизация не нужна
-        if (reachable.Count == 1)
+        if (reachable.Count <= 1)
         {
             stateToClass = reachable.ToDictionary(state => state, state => state);
             minimizedStates = reachable;
@@ -87,7 +101,103 @@ public class MinDKA
             return;
         }
 
-        // Инициализация таблицы различий
+        // Шаг 3 и 4: Построение таблицы различимых состояний
+        WriteLine("\n--- Шаг 3-4: Построение таблицы различимых состояний ---");
+        var marked = BuildTable(reachable, deltaInverse);
+        PrintMarkedTable(marked, reachable);
+
+        // Шаг 5: Формирование классов эквивалентности
+        WriteLine("\n--- Шаг 5: Формирование классов эквивалентности ---");
+        stateToClass = BuildEquivalenceClasses(marked, reachable);
+
+        // Шаг 6: Построение минимального автомата
+        WriteLine("\n--- Шаг 6: Построение минимального автомата ---");
+        BuildNewTransitions(minimizedStates);
+    }
+
+    // Шаг 1: Построение δ⁻¹
+    private Dictionary<string, Dictionary<string, List<string>>> BuildDeltaInverse()
+    {
+        var deltaInverse = new Dictionary<string, Dictionary<string, List<string>>>();
+
+        // Инициализируем структуру для всех состояний и символов
+        foreach (var state in Q)
+        {
+            deltaInverse[state] = new Dictionary<string, List<string>>();
+            foreach (var symbol in V)
+            {
+                deltaInverse[state][symbol] = new List<string>();
+            }
+        }
+
+        // Заполняем обратные переходы
+        for (int i = 0; i < Q.Count; i++)
+        {
+            string fromState = Q[i];
+            for (int j = 0; j < V.Count; j++)
+            {
+                string symbol = V[j];
+                if (D[i, j] != null)
+                {
+                    foreach (var toState in D[i, j])
+                    {
+                        if (!deltaInverse[toState][symbol].Contains(fromState))
+                        {
+                            deltaInverse[toState][symbol].Add(fromState);
+                        }
+                    }
+                }
+            }
+        }
+
+        return deltaInverse;
+    }
+
+    private void PrintDeltaInverse(Dictionary<string, Dictionary<string, List<string>>> deltaInverse)
+    {
+        foreach (var state in Q.OrderBy(s => s))
+        {
+            foreach (var symbol in V)
+            {
+                var predecessors = deltaInverse[state][symbol];
+                if (predecessors.Count > 0 && predecessors.Any(p => p != "0"))
+                {
+                    WriteLine($" δ⁻¹({state}, {symbol}) = {{{string.Join(", ", predecessors)}}}");
+                }
+            }
+        }
+    }
+
+    // Шаг 2: Поиск достижимых состояний
+    private List<string> FindReachableStates()
+    {
+        HashSet<string> visited = new HashSet<string>();
+        Stack<string> stack = new Stack<string>();
+        stack.Push(s);
+        visited.Add(s);
+
+        while (stack.Count > 0)
+        {
+            string current = stack.Pop();
+            foreach (string symbol in V)
+            {
+                string nextState = GetTransition(current, symbol);
+                if (nextState != null && !visited.Contains(nextState))
+                {
+                    visited.Add(nextState);
+                    stack.Push(nextState);
+                }
+            }
+        }
+
+        // Удаляем виртуальное состояние "0" из достижимых, если оно не нужно
+        visited.Remove("0");
+        return visited.ToList();
+    }
+
+    // Шаг 3-4: Построение таблицы различимых состояний
+    private bool[,] BuildTable(List<string> reachable, Dictionary<string, Dictionary<string, List<string>>> deltaInverse)
+    {
         int n = reachable.Count;
         bool[,] marked = new bool[n, n];
         Queue<Tuple<int, int>> queue = new Queue<Tuple<int, int>>();
@@ -96,14 +206,14 @@ public class MinDKA
         var indexMap = reachable.Select((state, idx) => new { state, idx })
                                .ToDictionary(x => x.state, x => x.idx);
 
-        // Помечаем пары (финальное, нефинальное)
+        // Шаг 3: Инициализация - помечаем пары (финальное, нефинальное)
+        WriteLine("Инициализация таблицы:");
         for (int i = 0; i < n; i++)
         {
             for (int j = i + 1; j < n; j++)
             {
                 string state1 = reachable[i];
                 string state2 = reachable[j];
-
                 bool state1Final = F.Contains(state1);
                 bool state2Final = F.Contains(state2);
 
@@ -111,52 +221,58 @@ public class MinDKA
                 {
                     marked[i, j] = marked[j, i] = true;
                     queue.Enqueue(Tuple.Create(i, j));
+                    WriteLine($"  Помечена пара: ({state1}, {state2}) - различимы пустой строкой");
                 }
             }
         }
 
-        // Основной алгоритм минимизации
+        // Шаг 4: Основной алгоритм
+        WriteLine("\nОсновной алгоритм помечивания:");
         while (queue.Count > 0)
         {
             var pair = queue.Dequeue();
-            int i1 = pair.Item1;
-            int i2 = pair.Item2;
+            int u = pair.Item1;
+            int v = pair.Item2;
+            string stateU = reachable[u];
+            string stateV = reachable[v];
+
+            WriteLine($"\nОбрабатываем помеченную пару: ({stateU}, {stateV})");
 
             foreach (string symbol in V)
             {
-                // Ищем состояния, из которых можно попасть в помеченную пару
-                for (int i = 0; i < n; i++)
+                // Получаем все обратные переходы
+                var predU = deltaInverse[stateU][symbol];
+                var predV = deltaInverse[stateV][symbol];
+
+                // Фильтруем только достижимые состояния
+                predU = predU.Where(p => reachable.Contains(p)).ToList();
+                predV = predV.Where(p => reachable.Contains(p)).ToList();
+
+                if (predU.Count > 0 || predV.Count > 0)
                 {
-                    string stateI = reachable[i];
-                    string nextStateI = GetTransition(stateI, symbol);
+                    WriteLine($"  Символ '{symbol}':");
+                    if (predU.Count > 0) WriteLine($"    δ⁻¹({stateU}, {symbol}) = {{{string.Join(", ", predU)}}}");
+                    if (predV.Count > 0) WriteLine($"    δ⁻¹({stateV}, {symbol}) = {{{string.Join(", ", predV)}}}");
+                }
 
-                    if (nextStateI != null && indexMap.ContainsKey(nextStateI))
+                // Для всех пар состояний, из которых можно прийти в (u,v)
+                foreach (var r in predU)
+                {
+                    foreach (var s in predV)
                     {
-                        int nextIndexI = indexMap[nextStateI];
-
-                        // Проверяем, ведет ли переход в помеченную пару
-                        if (nextIndexI == i1 || nextIndexI == i2)
+                        if (indexMap.ContainsKey(r) && indexMap.ContainsKey(s))
                         {
-                            for (int j = 0; j < n; j++)
+                            int idxR = indexMap[r];
+                            int idxS = indexMap[s];
+
+                            // Упорядочиваем индексы
+                            if (idxR > idxS) (idxR, idxS) = (idxS, idxR);
+
+                            if (!marked[idxR, idxS] && idxR != idxS)
                             {
-                                if (i != j && !marked[i, j])
-                                {
-                                    string stateJ = reachable[j];
-                                    string nextStateJ = GetTransition(stateJ, symbol);
-
-                                    if (nextStateJ != null && indexMap.ContainsKey(nextStateJ))
-                                    {
-                                        int nextIndexJ = indexMap[nextStateJ];
-
-                                        // Если переходы ведут в разные состояния помеченной пары
-                                        if ((nextIndexI == i1 && nextIndexJ == i2) ||
-                                            (nextIndexI == i2 && nextIndexJ == i1))
-                                        {
-                                            marked[i, j] = marked[j, i] = true;
-                                            queue.Enqueue(Tuple.Create(i, j));
-                                        }
-                                    }
-                                }
+                                marked[idxR, idxS] = marked[idxS, idxR] = true;
+                                queue.Enqueue(Tuple.Create(idxR, idxS));
+                                WriteLine($"    Помечаем пару: ({r}, {s}) -> добавлена в очередь");
                             }
                         }
                     }
@@ -164,10 +280,44 @@ public class MinDKA
             }
         }
 
-        // Формируем классы эквивалентности
-        stateToClass = new Dictionary<string, string>();
+        return marked;
+    }
+
+    private void PrintMarkedTable(bool[,] marked, List<string> reachable)
+    {
+        WriteLine("\nФинальная таблица marked:");
+        Write("    ");
+        foreach (var state in reachable)
+        {
+            Write($"{state}  ");
+        }
+        WriteLine();
+
+        for (int i = 0; i < reachable.Count; i++)
+        {
+            Write($"{reachable[i]}  ");
+            for (int j = 0; j < reachable.Count; j++)
+            {
+                if (i == j)
+                    Write(" -  ");
+                else
+                    Write(marked[i, j] ? "●  " : "○  ");
+            }
+            WriteLine();
+        }
+    }
+
+    // Шаг 5: Формирование классов эквивалентности
+    private Dictionary<string, string> BuildEquivalenceClasses(bool[,] marked, List<string> reachable)
+    {
+        var stateToClass = new Dictionary<string, string>();
         var classes = new Dictionary<string, List<string>>();
 
+        int n = reachable.Count;
+        var indexMap = reachable.Select((state, idx) => new { state, idx })
+                               .ToDictionary(x => x.state, x => x.idx);
+
+        // Для всех состояний
         for (int i = 0; i < n; i++)
         {
             string currentState = reachable[i];
@@ -192,54 +342,16 @@ public class MinDKA
 
         minimizedStates = classes.Keys.ToList();
 
-        // Строим новые переходы
-        BuildNewTransitions(minimizedStates);
-
         WriteLine("Классы эквивалентности:");
         foreach (var cls in classes)
         {
             WriteLine($"  {cls.Key}: {{{string.Join(", ", cls.Value)}}}");
         }
+
+        return stateToClass;
     }
 
-    private List<string> FindReachableStates()
-    {
-        HashSet<string> visited = new HashSet<string>();
-        Stack<string> stack = new Stack<string>();
-
-        stack.Push(s);
-        visited.Add(s);
-
-        while (stack.Count > 0)
-        {
-            string current = stack.Pop();
-
-            foreach (string symbol in V)
-            {
-                string nextState = GetTransition(current, symbol);
-                if (nextState != null && !visited.Contains(nextState))
-                {
-                    visited.Add(nextState);
-                    stack.Push(nextState);
-                }
-            }
-        }
-
-        return visited.ToList();
-    }
-
-    private string GetTransition(string fromState, string symbol)
-    {
-        int fromIndex = Q.IndexOf(fromState);
-        int symbolIndex = V.IndexOf(symbol);
-
-        if (fromIndex >= 0 && symbolIndex >= 0 && D[fromIndex, symbolIndex] != null && D[fromIndex, symbolIndex].Count > 0)
-        {
-            return D[fromIndex, symbolIndex].First();
-        }
-        return null;
-    }
-
+    // Шаг 6: Построение нового автомата
     private void BuildNewTransitions(List<string> newStates)
     {
         transitions = new Dictionary<string, Dictionary<string, string>>();
@@ -263,11 +375,73 @@ public class MinDKA
         }
     }
 
+    // Вспомогательные методы
+    private string GetTransition(string fromState, string symbol)
+    {
+        int fromIndex = Q.IndexOf(fromState);
+        int symbolIndex = V.IndexOf(symbol);
+
+        if (fromIndex >= 0 && symbolIndex >= 0 && D[fromIndex, symbolIndex] != null && D[fromIndex, symbolIndex].Count > 0)
+        {
+            return D[fromIndex, symbolIndex].First();
+        }
+        return null;
+    }
+
+    private void PrintOriginalAutomaton()
+    {
+        WriteLine($"Состояния: {{{string.Join(", ", Q.Where(q => q != "0"))}}}");
+        WriteLine($"Начальное состояние: {s}");
+        WriteLine($"Заключительные состояния: {{{string.Join(", ", F)}}}");
+        WriteLine($"Алфавит: {{{string.Join(", ", V)}}}");
+        WriteLine("Переходы:");
+        foreach (var state in Q.Where(q => q != "0"))
+        {
+            foreach (var symbol in V)
+            {
+                string nextState = GetTransition(state, symbol);
+                if (nextState != null && nextState != "0")
+                {
+                    WriteLine($"  δ({state}, {symbol}) = {nextState}");
+                }
+            }
+        }
+    }
+
+    private void PrintMinimizedAutomaton()
+    {
+        // Правильное определение заключительных состояний
+        var finalStates = new List<string>();
+        foreach (var stateClass in minimizedStates)
+        {
+            // Если класс содержит хотя бы одно исходное заключительное состояние
+            if (stateToClass.Any(x => x.Value == stateClass && F.Contains(x.Key)))
+            {
+                finalStates.Add(stateClass);
+            }
+        }
+
+        WriteLine($"Состояния: {{{string.Join(", ", minimizedStates)}}}");
+        WriteLine($"Начальное состояние: {stateToClass[s]}");
+        WriteLine($"Заключительные состояния: {{{string.Join(", ", finalStates)}}}");
+        WriteLine("Переходы:");
+        foreach (var state in minimizedStates)
+        {
+            foreach (var symbol in V)
+            {
+                if (transitions.ContainsKey(state) && transitions[state].ContainsKey(symbol))
+                {
+                    string nextState = transitions[state][symbol];
+                    WriteLine($"  δ({state}, {symbol}) = {nextState}");
+                }
+            }
+        }
+    }
+
     public bool Run(string stin, out string stexit)
     {
         if (string.IsNullOrEmpty(stin))
         {
-            // Обработка пустой строки
             stexit = $"->{{{stateToClass[s]}}}";
             return F.Any(f => stateToClass[f] == stateToClass[s]);
         }
@@ -278,9 +452,7 @@ public class MinDKA
         foreach (char c in stin)
         {
             string symbol = c.ToString();
-
-            if (transitions.ContainsKey(currentState) &&
-                transitions[currentState].ContainsKey(symbol))
+            if (transitions.ContainsKey(currentState) && transitions[currentState].ContainsKey(symbol))
             {
                 string nextState = transitions[currentState][symbol];
                 stexit += $"->({{{currentState}}},{symbol})->{{{nextState}}}";
@@ -288,62 +460,79 @@ public class MinDKA
             }
             else
             {
-                stexit += $"->(REJECTED)";
+                stexit += "->(REJECTED)";
                 return false;
             }
         }
 
-        // Проверяем, является ли конечное состояние принимающим
         bool accepted = F.Any(f => stateToClass[f] == currentState);
         return accepted;
     }
+
+    private void WriteLine(string text = "") => Console.WriteLine(text);
+    private void Write(string text) => Console.Write(text);
 }
 
-class Program
+// Пример использования с тестированием
+class ProgramExact
 {
     static void Main()
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
-        WriteLine("=== Минимизация ДКА ===");
-        WriteLine("Автомат распознает строки, содержащие хотя бы одну 'a'");
-        WriteLine();
 
-        // Создаем автомат из задания
-        List<string> V = new List<string> { "a", "b" };
-        List<string> Q = new List<string> { "1", "1,2" };
-        string s = "1";
-        List<string> F = new List<string> { "1,2" };
+        // Тестовый автомат из методички
+        List<string> V = new List<string> { "0", "1" };
+        List<string> Q = new List<string> { "A", "B", "C", "D", "E", "F" };
+        string s = "A";
+        List<string> F = new List<string> { "D", "F" };
 
-        // Матрица переходов 2x2
-        List<string>[,] D = new List<string>[2, 2];
+        List<string>[,] D = new List<string>[6, 2];
 
-        // Из состояния "1"
-        D[0, 0] = new List<string> { "1,2" }; // 1 -a-> 1,2
-        D[0, 1] = new List<string> { "1" };    // 1 -b-> 1
+        // Заполняем переходы как в примере
+        D[0, 0] = new List<string> { "B" }; // A -0-> B
+        D[0, 1] = new List<string> { "C" }; // A -1-> C
 
-        // Из состояния "1,2"  
-        D[1, 0] = new List<string> { "1,2" }; // 1,2 -a-> 1,2
-        D[1, 1] = new List<string> { "1,2" }; // 1,2 -b-> 1,2
+        D[1, 0] = new List<string> { "D" }; // B -0-> D
+        D[1, 1] = new List<string> { "E" }; // B -1-> E
 
-        // Создаем минимальный ДКА
-        MinDKA automaton = new MinDKA(V, Q, s, F, D);
+        D[2, 0] = new List<string> { "D" }; // C -0-> D
+        D[2, 1] = new List<string> { "E" }; // C -1-> E
 
+        D[3, 0] = new List<string> { "D" }; // D -0-> D
+        D[3, 1] = new List<string> { "F" }; // D -1-> F
+
+        D[4, 0] = new List<string> { "E" }; // E -0-> E
+        D[4, 1] = new List<string> { "F" }; // E -1-> F
+
+        D[5, 0] = new List<string> { "F" }; // F -0-> F
+        D[5, 1] = new List<string> { "D" }; // F -1-> D
+
+        MinDKAExact automaton = new MinDKAExact(V, Q, s, F, D);
+
+        // Тестирование
         WriteLine("\n" + new string('=', 50));
-        WriteLine("ТЕСТИРОВАНИЕ НА ФИКСИРОВАННЫХ СТРОКАХ:");
+        WriteLine("ТЕСТИРОВАНИЕ АВТОМАТА");
         WriteLine(new string('=', 50));
 
-        // Тестовые строки
+        TestAutomaton(automaton);
+
+        WriteLine("Нажмите любую клавишу для выхода...");
+        Console.ReadKey();
+    }
+
+    static void TestAutomaton(MinDKAExact automaton)
+    {
         string[] testStrings = {
-            "",       // пустая строка
-            "a",      // содержит a
-            "b",      // не содержит a
-            "ab",     // содержит a
-            "ba",     // содержит a  
-            "aaa",    // содержит a
-            "bbb",    // не содержит a
-            "aba",    // содержит a
-            "bab",    // содержит a
-            "bbbbbb"  // не содержит a
+            "",     // пустая строка
+            "0",    // A->B->D
+            "1",    // A->C->E  
+            "00",   // A->B->D->D
+            "01",   // A->B->D->F
+            "10",   // A->C->E->E
+            "11",   // A->C->E->F
+            "000",  // A->B->D->D->D
+            "010",  // A->B->D->F->F
+            "101"   // A->C->E->F->D
         };
 
         foreach (string test in testStrings)
@@ -355,53 +544,7 @@ class Program
             WriteLine($"Путь: {path}");
             WriteLine();
         }
-
-        WriteLine("\n" + new string('=', 50));
-        WriteLine("ИНТЕРАКТИВНОЕ ТЕСТИРОВАНИЕ:");
-        WriteLine(new string('=', 50));
-        WriteLine("Вводите строки для проверки (только символы 'a' и 'b')");
-        WriteLine("Для выхода введите 'exit' или 'quit'");
-        WriteLine();
-
-        // Интерактивное тестирование
-        while (true)
-        {
-            Write("Введите строку для проверки: ");
-            string input = ReadLine()?.Trim().ToLower();
-
-            if (string.IsNullOrEmpty(input))
-            {
-                WriteLine("Пустой ввод. Попробуйте снова.\n");
-                continue;
-            }
-
-            if (input == "exit" || input == "quit")
-            {
-                WriteLine("Выход из программы.");
-                break;
-            }
-
-            // Проверяем, что в строке только допустимые символы
-            if (input.Any(c => c != 'a' && c != 'b'))
-            {
-                WriteLine("Ошибка: строка должна содержать только символы 'a' и 'b'");
-                WriteLine("Попробуйте снова.\n");
-                continue;
-            }
-
-            // Тестируем введенную строку
-            string path;
-            bool accepted = automaton.Run(input, out path);
-
-            WriteLine($"\nРезультат проверки:");
-            WriteLine($"Строка: '{input}'");
-            WriteLine($"Результат: {(accepted ? "ПРИНЯТА" : "ОТКЛОНЕНА")}");
-            WriteLine($"Путь обработки: {path}");
-            WriteLine(new string('-', 40));
-            WriteLine();
-        }
-
-        WriteLine("Нажмите любую клавишу для выхода...");
-        ReadKey();
     }
+
+    static void WriteLine(string text = "") => Console.WriteLine(text);
 }
