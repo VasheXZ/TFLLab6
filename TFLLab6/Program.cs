@@ -2,7 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 
-public class MinDKAExact
+public class MinDKA
 {
     private List<string> V; // Алфавит
     private List<string> Q; // Множество состояний
@@ -12,8 +12,9 @@ public class MinDKAExact
     private Dictionary<string, string> stateToClass; // Состояние -> класс эквивалентности
     private Dictionary<string, Dictionary<string, string>> transitions; // Новые переходы
     private List<string> minimizedStates; // Состояния минимального автомата
+    private Dictionary<string, List<string>> equivalenceClasses; // Классы эквивалентности
 
-    public MinDKAExact(List<string> V, List<string> Q, string s, List<string> F, List<string>[,] D)
+    public MinDKA(List<string> V, List<string> Q, string s, List<string> F, List<string>[,] D)
     {
         this.V = V;
         this.Q = Q;
@@ -26,17 +27,17 @@ public class MinDKAExact
         PrintOriginalAutomaton();
 
         // Выполнение минимизации при создании объекта
-        MinimizeExact();
+        Minimize();
 
         WriteLine("\nМинимальный автомат:");
         PrintMinimizedAutomaton();
     }
 
-    private void MinimizeExact()
+    private void Minimize()
     {
         WriteLine("\n--- Шаг 0: Добавление виртуальной вершины ---");
 
-        // Сохраняем оригинальные состояния
+        // Оригинальные состояния
         var originalQ = new List<string>(Q);
         var originalF = new List<string>(F);
         var originalS = s;
@@ -97,6 +98,7 @@ public class MinDKAExact
         {
             stateToClass = reachable.ToDictionary(state => state, state => state);
             minimizedStates = reachable;
+            equivalenceClasses = minimizedStates.ToDictionary(state => state, state => new List<string> { state });
             BuildNewTransitions(minimizedStates);
             return;
         }
@@ -202,7 +204,7 @@ public class MinDKAExact
         bool[,] marked = new bool[n, n];
         Queue<Tuple<int, int>> queue = new Queue<Tuple<int, int>>();
 
-        // Создаем mapping для индексов
+        // mapping для индексов
         var indexMap = reachable.Select((state, idx) => new { state, idx })
                                .ToDictionary(x => x.state, x => x.idx);
 
@@ -240,11 +242,11 @@ public class MinDKAExact
 
             foreach (string symbol in V)
             {
-                // Получаем все обратные переходы
+                // Получение всех обратных переходов
                 var predU = deltaInverse[stateU][symbol];
                 var predV = deltaInverse[stateV][symbol];
 
-                // Фильтруем только достижимые состояния
+                // Фильтрация только достижимых состояний
                 predU = predU.Where(p => reachable.Contains(p)).ToList();
                 predV = predV.Where(p => reachable.Contains(p)).ToList();
 
@@ -265,7 +267,7 @@ public class MinDKAExact
                             int idxR = indexMap[r];
                             int idxS = indexMap[s];
 
-                            // Упорядочиваем индексы
+                            // Упорядочиванивание индексов
                             if (idxR > idxS) (idxR, idxS) = (idxS, idxR);
 
                             if (!marked[idxR, idxS] && idxR != idxS)
@@ -311,7 +313,7 @@ public class MinDKAExact
     private Dictionary<string, string> BuildEquivalenceClasses(bool[,] marked, List<string> reachable)
     {
         var stateToClass = new Dictionary<string, string>();
-        var classes = new Dictionary<string, List<string>>();
+        equivalenceClasses = new Dictionary<string, List<string>>();
 
         int n = reachable.Count;
         var indexMap = reachable.Select((state, idx) => new { state, idx })
@@ -323,9 +325,9 @@ public class MinDKAExact
             string currentState = reachable[i];
             if (stateToClass.ContainsKey(currentState)) continue;
 
-            // Создаем новый класс
-            string classRep = currentState;
-            classes[classRep] = new List<string> { currentState };
+            // Создаем новый класс с именем, представляющим все состояния класса
+            string classRep = GetClassRepresentative(reachable, marked, i);
+            equivalenceClasses[classRep] = new List<string> { currentState };
             stateToClass[currentState] = classRep;
 
             // Добавляем все эквивалентные состояния
@@ -334,21 +336,44 @@ public class MinDKAExact
                 string otherState = reachable[j];
                 if (!marked[i, j] && !stateToClass.ContainsKey(otherState))
                 {
-                    classes[classRep].Add(otherState);
+                    equivalenceClasses[classRep].Add(otherState);
                     stateToClass[otherState] = classRep;
                 }
             }
         }
 
-        minimizedStates = classes.Keys.ToList();
+        minimizedStates = equivalenceClasses.Keys.ToList();
 
         WriteLine("Классы эквивалентности:");
-        foreach (var cls in classes)
+        foreach (var cls in equivalenceClasses)
         {
             WriteLine($"  {cls.Key}: {{{string.Join(", ", cls.Value)}}}");
         }
 
         return stateToClass;
+    }
+
+    // Метод для получения представителя класса в формате {state1,state2,...}
+    private string GetClassRepresentative(List<string> reachable, bool[,] marked, int startIndex)
+    {
+        var equivalentStates = new List<string> { reachable[startIndex] };
+
+        for (int j = startIndex + 1; j < reachable.Count; j++)
+        {
+            if (!marked[startIndex, j])
+            {
+                equivalentStates.Add(reachable[j]);
+            }
+        }
+
+        // Если класс содержит несколько состояний, используем формат {state1,state2,...}
+        if (equivalentStates.Count > 1)
+        {
+            return $"{{{string.Join(",", equivalentStates)}}}";
+        }
+
+        // Если класс содержит одно состояние, используем его имя
+        return equivalentStates[0];
     }
 
     // Шаг 6: Построение нового автомата
@@ -361,7 +386,7 @@ public class MinDKAExact
             transitions[stateClass] = new Dictionary<string, string>();
 
             // Берем первое состояние из класса как представитель
-            string representative = stateToClass.First(x => x.Value == stateClass).Key;
+            string representative = equivalenceClasses[stateClass].First();
 
             foreach (string symbol in V)
             {
@@ -383,7 +408,8 @@ public class MinDKAExact
 
         if (fromIndex >= 0 && symbolIndex >= 0 && D[fromIndex, symbolIndex] != null && D[fromIndex, symbolIndex].Count > 0)
         {
-            return D[fromIndex, symbolIndex].First();
+            string result = D[fromIndex, symbolIndex].First();
+            return result == "0" ? null : result; // Игнорируем переходы в виртуальное состояние
         }
         return null;
     }
@@ -415,7 +441,7 @@ public class MinDKAExact
         foreach (var stateClass in minimizedStates)
         {
             // Если класс содержит хотя бы одно исходное заключительное состояние
-            if (stateToClass.Any(x => x.Value == stateClass && F.Contains(x.Key)))
+            if (equivalenceClasses[stateClass].Any(state => F.Contains(state)))
             {
                 finalStates.Add(stateClass);
             }
@@ -473,14 +499,12 @@ public class MinDKAExact
     private void Write(string text) => Console.Write(text);
 }
 
-// Пример использования с тестированием
-class ProgramExact
+class Program
 {
     static void Main()
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
 
-        // Тестовый автомат из методички
         List<string> V = new List<string> { "0", "1" };
         List<string> Q = new List<string> { "A", "B", "C", "D", "E", "F" };
         string s = "A";
@@ -488,7 +512,6 @@ class ProgramExact
 
         List<string>[,] D = new List<string>[6, 2];
 
-        // Заполняем переходы как в примере
         D[0, 0] = new List<string> { "B" }; // A -0-> B
         D[0, 1] = new List<string> { "C" }; // A -1-> C
 
@@ -507,9 +530,8 @@ class ProgramExact
         D[5, 0] = new List<string> { "F" }; // F -0-> F
         D[5, 1] = new List<string> { "D" }; // F -1-> D
 
-        MinDKAExact automaton = new MinDKAExact(V, Q, s, F, D);
+        MinDKA automaton = new MinDKA(V, Q, s, F, D);
 
-        // Тестирование
         WriteLine("\n" + new string('=', 50));
         WriteLine("ТЕСТИРОВАНИЕ АВТОМАТА");
         WriteLine(new string('=', 50));
@@ -520,7 +542,7 @@ class ProgramExact
         Console.ReadKey();
     }
 
-    static void TestAutomaton(MinDKAExact automaton)
+    static void TestAutomaton(MinDKA automaton)
     {
         string[] testStrings = {
             "",     // пустая строка
